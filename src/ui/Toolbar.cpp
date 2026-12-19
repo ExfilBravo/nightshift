@@ -333,6 +333,7 @@ void Toolbar::resized()
     showProject = w >= 1500;
     showCpu = w >= 1400;
     showSignature = w >= 1260;
+    showName = true;
 
     // The latency's milliseconds have room at least: with more beside Record (the MIDI light, the
     // record automation switch) the same things give way, in the same order, a little sooner. The
@@ -344,7 +345,7 @@ void Toolbar::resized()
 
     auto roomLeft = [&]
     {
-        int used = 32 + (showProject ? 248 : 140) + 12 + modes.getIdealWidth() + 14 + transportWidth + 14;
+        int used = 32 + (showProject ? 248 : showName ? 140 : 30) + 12 + modes.getIdealWidth() + 14 + transportWidth + 14;
 
         for (int i = 0; i < (showSignature ? 4 : 3); ++i)
             used += (narrowReadouts ? narrowReadoutWidths : readoutWidths)[i];
@@ -365,12 +366,16 @@ void Toolbar::resized()
             showSignature = false;
     }
 
+    // At the narrowest the name beside the moon goes too, rather than the latency be squeezed to a sliver
+    if (roomLeft() < pillWidth (latencyShort))
+        showName = false;
+
     auto r = getLocalBounds().reduced (16, 0);
     const int cy = r.getCentreY();
     auto centred = [cy] (juce::Rectangle<int> area, int h) { return area.withHeight (h).withY (cy - h / 2); };
 
     // Left: brand, modes, transport, readouts
-    brandArea = r.removeFromLeft (showProject ? 248 : 140);
+    brandArea = r.removeFromLeft (showProject ? 248 : showName ? 140 : 30);
     r.removeFromLeft (12);
 
     modes.setBounds (centred (r.removeFromLeft (modes.getIdealWidth()), 36));
@@ -470,10 +475,13 @@ void Toolbar::paint (juce::Graphics& g)
         g.drawImage (logoImage, mark.toFloat());
         b.removeFromLeft (11);
 
-        g.setColour (text);
-        g.setFont (font (20.0f, true));
-        const int nameWidth = (int) juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), "NightShift") + 2;
-        g.drawText ("NightShift", b.removeFromLeft (nameWidth), juce::Justification::centredLeft, true);
+        if (showName)
+        {
+            g.setColour (text);
+            g.setFont (font (20.0f, true));
+            const int nameWidth = (int) juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), "NightShift") + 2;
+            g.drawText ("NightShift", b.removeFromLeft (nameWidth), juce::Justification::centredLeft, true);
+        }
 
         if (showProject)
         {

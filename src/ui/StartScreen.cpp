@@ -136,8 +136,10 @@ void StartScreen::resized()
 {
     hits.clear();
 
-    // The card: as big as it needs, smaller in a small window
-    card = getLocalBounds().withSizeKeepingCentre (std::min (1060, getWidth() - 48), std::min (640, getHeight() - 48));
+    // The card: as big as it needs (taller the first time, for the donation banner across its foot, so the
+    // templates keep their height), smaller in a small window
+    const int cardHeight = 640 + (donation != Donation::hidden ? 62 + 16 : 0);
+    card = getLocalBounds().withSizeKeepingCentre (std::min (1060, getWidth() - 48), std::min (cardHeight, getHeight() - 48));
     auto r = card.reduced (32, 28);
 
     auto header = r.removeFromTop (70);
@@ -413,18 +415,26 @@ void StartScreen::paintTemplate (juce::Graphics& g, const templates::Template& t
     g.setFont (font (18.0f, true));
     g.drawText (t.name, inner.removeFromTop (24), juce::Justification::centredLeft, true);
 
-    const auto tracks = t.icons.size();
-    auto foot = inner.removeFromBottom (18);
-    g.setColour (textFaint);
-    g.setFont (font (15.0f));
-    g.drawText (juce::String (tracks) + (tracks == 1 ? " track" : " tracks") + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  "))
-                    + juce::String (juce::roundToInt (t.bpm)) + " bpm",
-                foot, juce::Justification::centredLeft, true);
+    // What it is, at its own size; under it how many tracks and the tempo, which a short card (a small window)
+    // leaves out when its words need the room
+    const auto wordsFont = font (15.0f);
+    const int wordsHeight = linesOf (t.description, wordsFont, inner.getWidth()) * (int) std::ceil (wordsFont.getHeight());
+
+    if (inner.getHeight() - 4 - 18 >= wordsHeight)
+    {
+        const auto tracks = t.icons.size();
+        auto foot = inner.removeFromBottom (18);
+        g.setColour (textFaint);
+        g.setFont (wordsFont);
+        g.drawText (juce::String (tracks) + (tracks == 1 ? " track" : " tracks") + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  "))
+                        + juce::String (juce::roundToInt (t.bpm)) + " bpm",
+                    foot, juce::Justification::centredLeft, true);
+    }
 
     inner.removeFromTop (4);
     g.setColour (textDim);
-    g.setFont (font (15.0f));
-    g.drawFittedText (t.description, inner, juce::Justification::topLeft, 4, 1.0f);
+    g.setFont (wordsFont);
+    drawLines (g, t.description, inner, juce::Justification::topLeft, 4);
 }
 
 void StartScreen::paintRow (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& title, const juce::String& detail,

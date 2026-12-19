@@ -590,20 +590,23 @@ void MasterPanel::paint (juce::Graphics& g)
                            : std::abs (readings.integratedLufs - target) <= 1.0f ? ledOn : accent;
     const bool over = readings.truePeakDb > song.mastering.ceilingDb + 0.1f;
 
-    paintReadout (g, { grid.getX(), grid.getY(), cellW, cellH }, "NOW", now, nowValid, "LUFS", "the last 3 seconds", theme::text);
+    // Each with a note under it, and a shorter one for a card too small for that (a narrow or a short panel)
+    paintReadout (g, { grid.getX(), grid.getY(), cellW, cellH }, "NOW", now, nowValid, "LUFS", "the last 3 seconds", "last 3 seconds", theme::text);
     paintReadout (g, { grid.getX() + cellW + gap, grid.getY(), cellW, cellH }, "WHOLE SONG", readings.integratedLufs, readings.integratedValid, "LUFS",
-                  target == 0.0f ? juce::String ("since you pressed Play") : "since you pressed Play; aiming for " + juce::String (target, 0), wholeColour);
+                  target == 0.0f ? juce::String ("since you pressed Play") : "since you pressed Play; aiming for " + juce::String (target, 0),
+                  target == 0.0f ? juce::String ("since Play") : "aiming for " + juce::String (target, 0), wholeColour);
     paintReadout (g, { grid.getX(), grid.getY() + cellH + gap, cellW, cellH }, "PEAK", readings.truePeakDb, readings.truePeakDb > -99.0f, "dB",
-                  over ? juce::String ("over the ceiling") : juce::String ("the loudest point"), over ? danger : theme::text);
+                  over ? juce::String ("over the ceiling") : juce::String ("the loudest point"),
+                  over ? juce::String ("over the ceiling") : juce::String ("loudest point"), over ? danger : theme::text);
     paintReadout (g, { grid.getX() + cellW + gap, grid.getY() + cellH + gap, cellW, cellH }, "RANGE", readings.loudnessRangeLu,
-                  readings.loudnessRangeValid, "dB", "from quiet parts to loud", theme::text);
+                  readings.loudnessRangeValid, "dB", "from quiet parts to loud", "quiet to loud", theme::text);
 
     paintGraph (g);
     paintKnobsAndSqueeze (g);
 }
 
 void MasterPanel::paintReadout (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& name, float value, bool valid,
-                                const juce::String& unit, const juce::String& note, juce::Colour colour)
+                                const juce::String& unit, const juce::String& note, const juce::String& shortNote, juce::Colour colour)
 {
     g.setColour (panelLight);
     g.fillRoundedRectangle (area.toFloat(), 10.0f);
@@ -625,9 +628,13 @@ void MasterPanel::paintReadout (juce::Graphics& g, juce::Rectangle<int> area, co
     g.setFont (font (16.0f));
     g.drawText (unit, line.withTrimmedBottom (4), juce::Justification::bottomLeft, true);
 
+    // The note at its own size, on the lines there's room for (two at most): all of it where that fits,
+    // the short one where it doesn't (asked for more lines than fit, the text would be drawn smaller)
+    const auto noteFont = font (16.0f);
+    const int lines = juce::jlimit (1, 2, (int) ((float) r.getHeight() / noteFont.getHeight()));
     g.setColour (textDim);
-    g.setFont (font (16.0f));
-    g.drawFittedText (note, r, juce::Justification::topLeft, 2, 1.0f);
+    g.setFont (noteFont);
+    g.drawFittedText (linesOf (note, noteFont, r.getWidth()) <= lines ? note : shortNote, r, juce::Justification::topLeft, lines, 1.0f);
 }
 
 void MasterPanel::paintGraph (juce::Graphics& g)

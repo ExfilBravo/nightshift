@@ -89,6 +89,7 @@ private:
     juce::String asked, status;
     bool working = false;
     juce::Rectangle<int> introArea, textArea, sideArea, statusArea;
+    bool ideasShown = true;                 // room for at least one starting idea under the intro's words
 
     // The vibe: listening (how far, and asked to stop), then what it heard and the song agent's words for it
     std::unique_ptr<juce::FileChooser> chooser;

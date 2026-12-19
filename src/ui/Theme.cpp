@@ -100,6 +100,22 @@ juce::Font labelFont()
     return font (14.0f, true).withExtraKerningFactor (0.06f);
 }
 
+int linesOf (const juce::String& words, const juce::Font& f, int width)
+{
+    juce::AttributedString s;
+    s.append (words, f, juce::Colours::white);
+    s.setWordWrap (juce::AttributedString::byWord);
+    juce::TextLayout layout;
+    layout.createLayout (s, (float) std::max (1, width));
+    return layout.getNumLines();
+}
+
+void drawLines (juce::Graphics& g, const juce::String& words, juce::Rectangle<int> area, juce::Justification justification, int maxLines)
+{
+    const int room = (int) ((float) area.getHeight() / g.getCurrentFont().getHeight());
+    g.drawFittedText (words, area, justification, juce::jlimit (1, std::max (1, maxLines), room), 1.0f);
+}
+
 juce::Image logo()
 {
     return juce::ImageCache::getFromMemory (BinaryData::logo_64_png, BinaryData::logo_64_pngSize);

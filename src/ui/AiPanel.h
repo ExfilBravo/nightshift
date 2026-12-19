@@ -50,6 +50,9 @@ public:
 
     static constexpr int listWidth = 196;
 
+    /** The least height its seven players all show in the list at (28 a row, and the gap above and below). */
+    static constexpr int leastHeight = 7 * 28 + 2 * 8 + 4;
+
 private:
     std::vector<Agent> agents;
     int shown = -1, hovered = -1, rowHeight = 52;

@@ -23,6 +23,10 @@ public:
     SynthPanel (Song&, AudioEngine&);
     ~SynthPanel() override;
 
+    /** The least height every page lays out whole in: the Mod matrix's six rows are the most (the editor
+        is never dragged shorter with it on show). */
+    static constexpr int leastHeight = 316;
+
     /** The synth channel it shows; 0 (or one that's gone) means the next request makes one. */
     void setChannel (int channelId);
     int getChannelId() const                    { return channelId; }

@@ -254,7 +254,8 @@ MainComponent::MainComponent (Song& s, AudioEngine& a)
     splitter.getStart = [this] { return editorPanel.getHeight(); };
     splitter.onDrag = [this] (int h)
     {
-        editorHeight = h;
+        // (Dragged past what the tab on show needs, it stays there: the height you see is the height it keeps)
+        editorHeight = std::max (h, leastEditorHeight());
         resized();
     };
 
@@ -737,9 +738,14 @@ void MainComponent::resized()
     editorPanel.setHeaderItemWidth (channelChip, chipWidth);
     editorPanel.setHeaderItemWidth (patternChip, chipWidth);
 
-    // The editor starts tall enough for the rack's channels, within reason
+    // The editor starts tall enough for the rack's channels, within reason: up to half the height, or what its
+    // tallest tab needs where that leaves Arrange 300 (so opening the Synth tab doesn't move things)
     if (editorHeight < 0 && r.getHeight() >= 400)
-        editorHeight = juce::jlimit (260, r.getHeight() / 2, rack.getIdealHeight() + DockPanel::headerHeight + 1);
+    {
+        const int tallestTab = DockPanel::headerHeight + std::max ({ SynthPanel::leastHeight, MasterPanel::leastHeight, AiPanel::leastHeight });
+        editorHeight = juce::jlimit (260, std::max (r.getHeight() / 2, std::min (tallestTab, r.getHeight() - 300)),
+                                     rack.getIdealHeight() + DockPanel::headerHeight + 1);
+    }
 
     const bool showArrange = ! (editorShown && editorMaximised);
     arrangePanel.setVisible (showArrange);
@@ -758,11 +764,24 @@ void MainComponent::resized()
         return;
     }
 
+    // As tall as it was dragged, but no shorter than the tab on show needs for its pages (the Synth's and the
+    // Master's most), as far as Arrange can spare it: a page never has its knobs or buttons squeezed out
     const int wanted = editorHeight < 0 ? r.getHeight() / 2 : editorHeight;
-    const int h = juce::jlimit (std::min (200, r.getHeight() / 3), std::max (200, r.getHeight() - 200), wanted);
+    const int most = std::max (200, r.getHeight() - 200);
+    const int least = std::min (most, std::max (std::min (200, r.getHeight() / 3), leastEditorHeight()));
+    const int h = juce::jlimit (least, most, wanted);
     editorPanel.setBounds (r.removeFromBottom (h));
     splitter.setBounds (r.removeFromBottom (gap));
     arrangePanel.setBounds (r);
+}
+
+int MainComponent::leastEditorHeight() const
+{
+    // Steps, the piano roll and the mixer scroll, so they work at any height; the others have pages to fit
+    const int page = editorTab == Panel::synth ? SynthPanel::leastHeight
+                   : editorTab == Panel::master ? MasterPanel::leastHeight
+                   : isAgent (editorTab) ? AiPanel::leastHeight : 0;
+    return page > 0 ? page + DockPanel::headerHeight : 0;
 }
 
 void MainComponent::updateArrangeTitle()
@@ -1922,8 +1941,10 @@ void MainComponent::updateDrummerBar()
 
     if (barMode == DrummerBar::Mode::master)
     {
+        // What it's for after the dot, in a few words: the chip gives way to the prompt, so a long name would be cut
         const auto* t = mastering::findTarget (song.mastering.target);
-        drummerBar.setTarget ("for the whole song" + (t != nullptr ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + t->name : juce::String()), accent);
+        const auto aim = t == nullptr ? juce::String() : juce::String (t->id) == "safe" ? juce::String ("no clipping") : juce::String (t->name);
+        drummerBar.setTarget ("for the whole song" + (aim.isNotEmpty() ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + aim : juce::String()), accent);
         drummerBar.resized();
         return;
     }

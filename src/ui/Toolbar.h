@@ -102,6 +102,7 @@ private:
     /** The tempo where the song is (Song mode) or the start's (Pattern mode). */
     double tempoNow() const;
     bool unsaved = false, showProject = true, showCpu = true, showSignature = true, latencyCompact = false;
+    bool showName = true;               // "NightShift" beside the moon: the last to give way, at the narrowest
     juce::Point<int> lastMouse;
     int latencyState = 0, cpuPercent = 0;   // latency: 0 no audio, 1 high, 2 low
     bool masterGrabbed = false;             // the master slider held by the mouse (not the wheel)

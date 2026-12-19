@@ -21420,6 +21420,10 @@ namespace
             if (auto raise = args.valueAfter ("--raise"); raise.isNotEmpty())
                 main.setPanelVisible (panelNamed (raise), true);
 
+            // --editorheight: the editor dragged to this height by the bar above it (1 for as short as it goes)
+            if (auto height = args.valueAfter ("--editorheight"); height.isNotEmpty())
+                main.setEditorHeight (height.getIntValue());
+
             // The AI Song panel after it's heard a song for its vibe (a made-up one: what the listener says of the band's
             // funk), or while it listens
             if (args.has ("--vibedemo"))

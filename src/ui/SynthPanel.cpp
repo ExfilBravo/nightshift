@@ -254,9 +254,33 @@ public:
     std::function<void (juce::Graphics&, juce::Rectangle<float>)> paintDisplay;
     std::vector<std::vector<juce::Component*>> rows;
 
+    /** The picture's height now: all of displayHeight where there's room, less in a short section. */
+    int shownDisplay = 0;
+
+    static constexpr int titleHeight = 32, footHeight = 10, fieldHeight = 30, leastDisplay = 36, leastKnobRow = 64;
+
     juce::Rectangle<int> displayBounds() const
     {
-        return getLocalBounds().reduced (12, 0).withTrimmedTop (32).withHeight (displayHeight);
+        return getLocalBounds().reduced (12, 0).withTrimmedTop (titleHeight).withHeight (shownDisplay);
+    }
+
+    /** How many rows of fields and switches it has, and how many of knobs. */
+    std::pair<int, int> countRows() const
+    {
+        int fields = 0, knobs = 0;
+
+        for (auto& row : rows)
+            ++(isKnobRow (row) ? knobs : fields);
+
+        return { fields, knobs };
+    }
+
+    /** The least height it lays out whole in: its rows close together, its picture at its smallest,
+        every knob with a dial to turn. */
+    int leastHeight() const
+    {
+        const auto [fields, knobs] = countRows();
+        return titleHeight + (displayHeight > 0 ? leastDisplay + 8 : 0) + fields * (fieldHeight + 4) + knobs * leastKnobRow + footHeight;
     }
 
     void paint (juce::Graphics& g) override
@@ -274,7 +298,7 @@ public:
         g.setFont (labelFont());
         g.drawText (title.toUpperCase(), top.withTrimmedLeft (10), juce::Justification::centredLeft, true);
 
-        if (displayHeight > 0 && paintDisplay != nullptr)
+        if (shownDisplay > 0 && paintDisplay != nullptr)
         {
             auto d = displayBounds();
             g.setColour (background);
@@ -293,28 +317,28 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (12, 0).withTrimmedTop (32 + (displayHeight > 0 ? displayHeight + 8 : 0)).withTrimmedBottom (10);
+        // Rows of fields and switches take what they need; rows of knobs share the rest. In a short section
+        // the rows of fields close up first and then the picture gives way, so every knob keeps a dial to turn
+        const auto [fieldRows, knobRows] = countRows();
+        auto area = getLocalBounds().reduced (12, 0).withTrimmedTop (titleHeight).withTrimmedBottom (footHeight);
+        const int picture = displayHeight > 0 ? displayHeight + 8 : 0;
+        const int spare = area.getHeight() - picture - fieldRows * fieldHeight - knobRows * leastKnobRow;
+        const int fieldGap = fieldRows > 0 ? juce::jlimit (4, 8, spare / fieldRows) : 0;
+        shownDisplay = displayHeight > 0 ? juce::jlimit (leastDisplay, displayHeight, displayHeight + spare - fieldRows * fieldGap) : 0;
 
-        // Rows of fields and switches take what they need; rows of knobs share the rest
-        int fixed = 0, knobRows = 0;
+        if (shownDisplay > 0)
+            area.removeFromTop (shownDisplay + 8);
 
-        for (auto& row : rows)
-        {
-            if (isKnobRow (row))
-                ++knobRows;
-            else
-                fixed += 38;
-        }
-
-        const int knobHeight = knobRows > 0 ? juce::jlimit (60, 100, (area.getHeight() - fixed) / knobRows) : 0;
+        const int fixed = fieldRows * (fieldHeight + fieldGap);
+        const int knobHeight = knobRows > 0 ? juce::jlimit (leastKnobRow, 100, (area.getHeight() - fixed) / knobRows) : 0;
 
         for (auto& row : rows)
         {
             const bool knobs = isKnobRow (row);
-            auto line = area.removeFromTop (knobs ? knobHeight : 30);
+            auto line = area.removeFromTop (knobs ? knobHeight : fieldHeight);
 
             if (! knobs)
-                area.removeFromTop (8);
+                area.removeFromTop (fieldGap);
 
             // Knobs share evenly; a row of choices gives each room for its options
             const int gap = knobs ? 0 : 8, n = (int) row.size();

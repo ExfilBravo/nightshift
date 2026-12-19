@@ -741,7 +741,12 @@ Playlist::TrackInfo Playlist::trackInfo (int row) const
     else
     {
         info.detail = "Empty: paint or drop here";
+        info.brief = "Empty";
     }
+
+    // "Drum kit · NightShift kit" is wider than a header: there the icon says it's a drum kit, and the line which
+    if (const auto dot = juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")); info.brief.isEmpty() && info.detail.contains (dot))
+        info.brief = info.detail.fromLastOccurrenceOf (dot, false, false);
 
     if (juce::isPositiveAndBelow (row, song.numTracks()) && song.tracks[(size_t) row].name.isNotEmpty())
         info.name = song.tracks[(size_t) row].name;
@@ -2263,9 +2268,13 @@ void Playlist::paintHeaders (juce::Graphics& g)
         g.setFont (font (17.5f, true));
         g.drawText (info.name, words.withY (top.getY() + 9.0f).withHeight (20.0f), juce::Justification::centredLeft, true);
 
+        // All of the line where it fits; its own part ("NightShift kit") where it doesn't
+        const auto detailFont = font (15.0f);
+        const bool fits = juce::GlyphArrangement::getStringWidth (detailFont, info.detail) <= words.getWidth();
         g.setColour (textFaint);
-        g.setFont (font (15.0f));
-        g.drawText (info.detail, words.withY (top.getY() + 29.0f).withHeight (15.0f), juce::Justification::centredLeft, true);
+        g.setFont (detailFont);
+        g.drawText (fits || info.brief.isEmpty() ? info.detail : info.brief, words.withY (top.getY() + 29.0f).withHeight (15.0f),
+                    juce::Justification::centredLeft, true);
 
         // An open take folder's lanes, labelled here; a dot marks the takes the comp uses
         if (auto folder = openFolderOn (row))

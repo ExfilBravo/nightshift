@@ -35,6 +35,9 @@ public:
     MasterPanel (Song&, AudioEngine&);
     ~MasterPanel() override;
 
+    /** The least height both its pages lay out whole in (the editor is never dragged shorter with it on show). */
+    static constexpr int leastHeight = 310;
+
     /** Set loudness: captures the mix (on this thread, a few seconds), then works out the push
         on a thread of its own and sets it. Nothing for "safe". */
     void setLoudness();
@@ -115,7 +118,7 @@ private:
     void finished (const mastering::Push&, float targetLufs, const juce::String& targetName);
 
     void paintReadout (juce::Graphics&, juce::Rectangle<int>, const juce::String& label, float value, bool valid,
-                       const juce::String& unit, const juce::String& note, juce::Colour);
+                       const juce::String& unit, const juce::String& note, const juce::String& shortNote, juce::Colour);
     void paintGraph (juce::Graphics&);
     void paintKnobsAndSqueeze (juce::Graphics&);
 

@@ -245,6 +245,7 @@ private:
     struct TrackInfo
     {
         juce::String name, detail, icon;
+        juce::String brief;          // the detail's own part ("NightShift kit"), for a header too narrow for all of it
         juce::Colour colour;
         int channelId = 0;           // the channel it's for (see Song::trackChannel)
         int audioChannelId = 0;      // that channel, when it's an audio track

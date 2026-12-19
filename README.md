@@ -993,7 +993,7 @@ backups.
 
 ```bash
 Nightshift.exe --render out.wav [--pattern Beat] [--solo Kick] [--project song.nsproj]
-Nightshift.exe --snapshot ui.png [--show playlist,rack,piano] [--raise playlist] [--toggle rack] [--pattern Keys] [--channel Keys] [--select Kick] [--raise mixer] [--buses] [--effectpanel nightshiftEQ] [--meter 7/8] [--drummer [panel|piano]]
+Nightshift.exe --snapshot ui.png [--show playlist,rack,piano] [--raise playlist] [--editorheight 1] [--toggle rack] [--pattern Keys] [--channel Keys] [--select Kick] [--raise mixer] [--buses] [--effectpanel nightshiftEQ] [--meter 7/8] [--drummer [panel|piano]]
 Nightshift.exe --selftest
 Nightshift.exe --rectest <folder> [--countin] [--monitor]
 Nightshift.exe --comptest <folder> [--countin] [--monitor]

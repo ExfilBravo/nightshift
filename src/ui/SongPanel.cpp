@@ -36,6 +36,15 @@ namespace
         return (int) std::ceil (layoutOf (s, font (16.0f), juce::Colours::white, width).getHeight()) + 4;
     }
 
+    /** What the panel says before anything's asked; it points at the ideas under it only where they're shown. */
+    juce::String introWords (bool withIdeas)
+    {
+        return juce::String ("Type a style and anything about it in the bar above (\"metalcore song in drop C at 150\", \"lofi beat with a flute\", "
+                             "\"funk with horns, no keys\") and press Enter. It starts a new project, the AI drummer, bassist, guitarist, keys "
+                             "and synth play it together, it's laid out two minutes or more in Arrange, and the AI mastering engineer masters it.")
+                 + (withIdeas ? " Or start from one of these:" : "");
+    }
+
     /** The whole sentences of a paragraph, from its start, that fit in this height: none rather than half
         a line, and never a sentence cut off. */
     juce::String sentencesThatFit (const juce::String& s, int width, int height)
@@ -422,16 +431,23 @@ void SongPanel::resized()
     if (m == Mode::intro || m == Mode::working || m == Mode::listening)
     {
         introArea = r.withSizeKeepingCentre (std::min (860, r.getWidth()), std::min (360, r.getHeight()));
-        auto ideasArea = introArea.withTrimmedTop (104).withTrimmedBottom (48);
+
+        // The ideas start under the words, however many lines those take at this width (never less than the
+        // three they take at full width, so the ideas don't jump about as the window grows)
+        const int wordsHeight = std::max (66, heightOf (introWords (true), introArea.getWidth()));
+        auto ideasArea = introArea.withTrimmedTop (30 + 4 + wordsHeight + 4).withTrimmedBottom (48);
         const int columns = ideasArea.getWidth() >= 760 ? 3 : 2, rowHeight = 60;
         const int w = (ideasArea.getWidth() - (columns - 1) * 8) / columns;
+        ideasShown = false;
 
         for (int i = 0; i < ideaChips.size(); ++i)
         {
             const int row = i / columns, col = i % columns;
             auto b = juce::Rectangle<int> (ideasArea.getX() + col * (w + 8), ideasArea.getY() + row * rowHeight, w, 52);
-            ideaChips[i]->setVisible (m == Mode::intro && b.getBottom() <= ideasArea.getBottom());
+            const bool fits = b.getBottom() <= ideasArea.getBottom();
+            ideaChips[i]->setVisible (m == Mode::intro && fits);
             ideaChips[i]->setBounds (b);
+            ideasShown = ideasShown || fits;
         }
 
         // Under the ideas: or a song to go by
@@ -635,17 +651,16 @@ void SongPanel::paint (juce::Graphics& g)
         g.setColour (text);
         g.setFont (font (21.0f, true));
         g.drawText ("Make a whole song from one prompt", t.removeFromTop (30), juce::Justification::centredLeft, true);
-        const auto words = layoutOf ("Type a style and anything about it in the bar above (\"metalcore song in drop C at 150\", \"lofi beat with a flute\", "
-                                     "\"funk with horns, no keys\") and press Enter. It starts a new project, the AI drummer, bassist, guitarist, keys "
-                                     "and synth play it together, it's laid out two minutes or more in Arrange, and the AI mastering engineer masters it. "
-                                     "Or start from one of these:", font (16.0f), textDim, t.getWidth());
+        const auto words = layoutOf (introWords (ideasShown), font (16.0f), textDim, t.getWidth());
         words.draw (g, t.removeFromTop (70).withTrimmedTop (4).toFloat());
 
-        g.setColour (textDim);
-        g.setFont (font (16.0f));
-        g.drawText ("Or give it a song to go by: the band hears its vibe and writes a new song like it",
-                    juce::Rectangle<int> (listenButton.getRight() + 12, listenButton.getY(), introArea.getRight() - listenButton.getRight() - 12, listenButton.getHeight()),
-                    juce::Justification::centredLeft, true);
+        // Beside the button, on as many lines as it takes at this width
+        const int beside = introArea.getRight() - listenButton.getRight() - 12;
+        const auto listenWords = layoutOf ("Or give it a song to go by: the band hears its vibe and writes a new song like it",
+                                           font (16.0f), textDim, beside);
+        listenWords.draw (g, juce::Rectangle<float> ((float) listenButton.getRight() + 12.0f,
+                                                     (float) listenButton.getBounds().getCentreY() - listenWords.getHeight() * 0.5f,
+                                                     (float) beside, listenWords.getHeight()));
     }
     else
     {

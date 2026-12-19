@@ -59,6 +59,9 @@ public:
     void setPanelVisible (Panel, bool);
     bool isPanelVisible (Panel) const;
 
+    /** How tall the editor is, as dragging the bar above it sets it (kept within what the window allows). */
+    void setEditorHeight (int height)           { editorHeight = height; resized(); }
+
     /** F5: Arrange on its own, or back to sharing. F6/F7/F8/F9: that editor tab, or away again. */
     void togglePanel (Panel);
 
@@ -394,6 +397,7 @@ private:
     juce::String lastTitle;
     Panel editorTab = Panel::rack;
     int editorHeight = -1;
+    int leastEditorHeight() const;          // what the tab on show needs to lay itself out whole, its header included
     bool editorShown = true, editorMaximised = false, maximisedForMixer = false;
     std::optional<bool> inspectorChoice;    // Shift+I's say; until then it fits the window
     bool inspectorInMixer = false;          // Shift+I's say while the mixer is open

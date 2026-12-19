@@ -61,6 +61,14 @@ namespace nightshift::theme
     /** The small capitals over readouts and sidebar sections. */
     juce::Font labelFont();
 
+    /** How many lines these words take at this width, broken at the spaces. */
+    int linesOf (const juce::String& words, const juce::Font&, int width);
+
+    /** Words in the Graphics' font, on the lines the area has room for (maxLines at most), at their own
+        size: drawFittedText asked for more lines than fit draws them smaller, down to 8 px. What doesn't
+        fit ends in an ellipsis, so give it words that do (linesOf says) where you can. */
+    void drawLines (juce::Graphics&, const juce::String& words, juce::Rectangle<int> area, juce::Justification, int maxLines);
+
     /** The app's moon, for the top bar. */
     juce::Image logo();
 
