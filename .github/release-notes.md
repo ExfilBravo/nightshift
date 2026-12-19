@@ -1,6 +1,11 @@
 NightShift is a free music studio for Windows and Mac: patterns and a step sequencer, a piano roll, a mixer, built-in synths and drum kits, and an AI band (drummer, bass, guitar, keys and synth) that writes parts in the style you describe.
 
-## What's new in 1.0.1
+## What's new in 1.0.2
+
+- **Stop stops everything, at once.** Not only the song: a sample still playing to its end, a drum's ring, a synth's release, a plugin instrument's notes, reverb and delay tails, a sample you're hearing from the sidebar and the metronome practising on its own. The sound fades out almost instantly, with no click, and Play straight after starts whole. Exports keep their tails.
+- **Everything fits on a laptop's screen.** On a 13-inch screen the synth's Filter page showed knobs with no dials and the mod matrix lost its last row, the Master tab's readouts shrank to tiny text, and lines were cut short in the AI Song panel, the track headers and the start screen. They all fit now, at every window size, and the bottom panel can't be dragged shorter than the page it's showing.
+
+## New in 1.0.1
 
 - **Double-clicks in Arrange work as in Logic.** Double-click a track's header and its instrument opens, every time: Nova's panel for a synth, a plugin's own window, the drummer for a drum kit, or Steps for a sampled sound. Double-click a clip and its notes open in the piano roll, drums included.
 
