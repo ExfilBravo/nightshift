@@ -46,6 +46,11 @@ public:
     /** Puts every parameter back to its default. */
     void resetParams();
 
+    /** reset() - every voice and tail let go of - at the start of the next block, on the audio thread:
+        safe from any thread (Stop's silence uses it), where reset() itself is only while nothing plays it. */
+    void resetSoon() noexcept                                   { resetPending.store (true); }
+    void prepareForNextBlock (tracktion::TimePosition) override;
+
 protected:
     double sampleRate = 48000.0;
 
@@ -69,6 +74,7 @@ protected:
 
 private:
     std::vector<std::unique_ptr<Param>> params;
+    std::atomic<bool> resetPending { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StockEffect)
 };

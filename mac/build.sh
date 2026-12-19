@@ -191,7 +191,7 @@ if [ "$TESTS" = "1" ]; then
     FAILED=0
 
     for suite in masteringtest stemtest mp3test startscreentest trackstest closetest pianotest arrangetest stepstest sidebartest samplestest packstest fxtest savetest \
-                 fxstoptest looptest mutetest freezetest inspectortest stockfxtest bustest mixertest metertest drumtest drumbartest \
+                 fxstoptest stoptest looptest mutetest freezetest inspectortest stockfxtest bustest mixertest metertest drumtest drumbartest \
                  tunetest stretchtest \
                  offlinedrummertest offlinebasstest basstest offlineguitartest guitartest guitarsoundtest offlinekeystest keystest \
                  offlinesynthtest synthplayertest masterengineertest masteraitest songwritertest bandmetertest songtest machinetest kitimporttest \

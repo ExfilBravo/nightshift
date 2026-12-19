@@ -58,6 +58,15 @@ void MasterLimiter::initialise (const tracktion::PluginInitialisationInfo& info)
     maximizer.setGainDb (pushNow, true);
     maximizer.setCeilingDb (ceilingNow);
     maximizer.setLimiting (! capturingNow);
+
+    // Open, whatever a graph before this one had got to (a close still waiting is let go: the
+    // message thread's silence carries on by its own clock)
+    sampleRate = info.sampleRate;
+    gateStep = (float) (1.0 / (0.003 * info.sampleRate));
+    gateSeen = gateCloses.load();
+    gateClearFor.store (gateSeen);
+    gate = Gate::open;
+    gateGain = 1.0f;
 }
 
 void MasterLimiter::reset()
@@ -132,6 +141,11 @@ void MasterLimiter::applyToBuffer (const tracktion::PluginRenderContext& fc)
 
     maximizer.setLimiting (! capturingNow);
 
+    const bool gating = ! fc.isRendering;
+
+    if (gating)
+        updateGate (fc.bufferNumSamples);
+
     float* left = buffer.getWritePointer (0, fc.bufferStartSample);
     float* right = numChannels > 1 ? buffer.getWritePointer (1, fc.bufferStartSample) : nullptr;
 
@@ -161,9 +175,111 @@ void MasterLimiter::applyToBuffer (const tracktion::PluginRenderContext& fc)
                 right[i] *= g;
         }
 
+    if (gating && gate != Gate::open)
+        rampGate (left, right, fc.bufferNumSamples);
+
     const float* out[2] = { left, right != nullptr ? right : left };
     meter.process (out, 2, fc.bufferNumSamples);
     stereo.process (out, 2, fc.bufferNumSamples);
+}
+
+void MasterLimiter::updateGate (int numSamples) noexcept
+{
+    lastBlockMs.store (juce::Time::getMillisecondCounter());
+    lastBlockThread.store (juce::Thread::getCurrentThreadId());
+    const auto closes = gateCloses.load();
+    const bool letGo = gateOpenFor.load() == closes;
+
+    // A new Stop: close (from wherever it had got to), unless it was let go before it began
+    if (closes != gateSeen)
+    {
+        gateSeen = closes;
+        gateShutSamples = gateLetGoBlocks = gateCleanSamples = 0;
+
+        if (! letGo)
+            gate = Gate::closing;
+        else if (gate != Gate::shut)
+            gateClearFor.store (closes);
+    }
+
+    switch (gate)
+    {
+        case Gate::open:
+        case Gate::opening:
+            break;
+
+        case Gate::closing:
+            // Let go partway down (Stop then Play at once, with no audio running to wait for): straight back up
+            if (letGo)
+            {
+                gate = Gate::opening;
+                gateClearFor.store (gateSeen);
+            }
+            break;
+
+        case Gate::shut:
+        {
+            gateShutSamples += numSamples;
+
+            // From the second block it's been let go in, everything cut off behind it is gone (each effect
+            // clears itself as a block starts, every other plugin before letting go); then the latency
+            if (letGo && ++gateLetGoBlocks >= (gateAtOnce.load() ? 1 : 2))
+            {
+                if (gateCleanSamples >= (int) (gateHoldSeconds.load() * sampleRate))
+                    return openGateNow();
+
+                gateCleanSamples += numSamples;
+            }
+
+            // Never let go (the message thread held up for two seconds): out again regardless
+            if (gateShutSamples > (int) (2.0 * sampleRate))
+                openGateNow();
+
+            break;
+        }
+    }
+}
+
+void MasterLimiter::openGateNow() noexcept
+{
+    // Its own look-ahead and filters held a moment of what came before: cleared before anything's let out
+    shaper.reset();
+    maximizer.reset();
+    gate = Gate::opening;
+    gateClearFor.store (gateSeen);
+}
+
+void MasterLimiter::rampGate (float* left, float* right, int numSamples) noexcept
+{
+    for (int i = 0; i < numSamples; ++i)
+    {
+        if (gate == Gate::closing)
+        {
+            gateGain -= gateStep;
+
+            if (gateGain <= 0.0f)
+            {
+                gateGain = 0.0f;
+                gate = Gate::shut;
+                gateShutFor.store (gateSeen);
+            }
+        }
+        else if (gate == Gate::opening)
+        {
+            gateGain += gateStep;
+
+            if (gateGain >= 1.0f)
+            {
+                gateGain = 1.0f;
+                gate = Gate::open;
+            }
+        }
+
+        left[i] *= gateGain;
+
+        if (right != nullptr)
+            right[i] *= gateGain;
+    }
 }
 
 } // namespace nightshift

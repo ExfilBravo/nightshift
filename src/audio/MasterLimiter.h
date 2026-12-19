@@ -69,6 +69,35 @@ public:
     tracktion::StereoFieldAnalyser::Readings getStereo() const { return stereo.getReadings(); }
     void resetLoudness()                                    { meter.requestReset(); stereo.requestReset(); }
 
+    /** Stop's silence (AudioEngine::silence), from the message thread. closeGate fades what comes out to
+        nothing over 3 ms and keeps it there: once isGateShut(), whatever still sounds behind it can be cut off
+        without a click. openGate, once it has been, lets sound out again (a 3 ms fade in, the shaping and the
+        limiter cleared first) from the second block after: each effect clears itself at the start of a block,
+        so nothing cut off is still on its way in; and after `holdSeconds` more, for what plugins' latency holds.
+        isGateClear() once it's opening again (or never closed: let go before it began, as a render or a new
+        graph does). `atOnce`: from the very next block, no latency held (blocks played by the caller's own
+        thread, as tests play them, or none playing at all: no block can be partway through as it's let go).
+        A gate left shut opens by itself after two seconds; renders never close it. */
+    void closeGate() noexcept                               { gateCloses.fetch_add (1); }
+    bool isGateShut() const noexcept                        { const auto c = gateCloses.load(); return c != 0 && gateShutFor.load() == c; }
+    bool isGateClear() const noexcept                       { return gateClearFor.load() == gateCloses.load(); }
+
+    void openGate (double holdSeconds, bool atOnce) noexcept
+    {
+        gateHoldSeconds.store (atOnce ? 0.0 : holdSeconds);
+        gateAtOnce.store (atOnce);
+        gateOpenFor.store (gateCloses.load());
+    }
+
+    /** Whether audio is running through it (a block in the last tenth of a second) on a thread other than
+        the caller's, as an interface's does: one that carries on while the caller waits for it. */
+    bool isRunningElsewhere() const noexcept
+    {
+        const auto thread = lastBlockThread.load();
+        return thread != nullptr && thread != juce::Thread::getCurrentThreadId()
+                && juce::Time::getMillisecondCounter() - lastBlockMs.load() < 100u;
+    }
+
 private:
     std::unique_ptr<tracktion::ParameterWithStateValue> volume;
     mastering::Shaper shaper;
@@ -89,6 +118,24 @@ private:
     juce::SpinLock shapeLock;
     Song::Mastering pendingShape;
     bool shapeChanged = true;
+
+    // Stop's gate: requests (counted) from the message thread and where it's got to for the latest, the
+    // rest the audio thread's own
+    enum class Gate { open, closing, shut, opening };
+    std::atomic<std::uint32_t> gateCloses { 0 }, gateOpenFor { 0 }, gateShutFor { 0 }, gateClearFor { 0 }, lastBlockMs { 0 };
+    std::atomic<double> gateHoldSeconds { 0.0 };
+    std::atomic<bool> gateAtOnce { false };
+    std::atomic<juce::Thread::ThreadID> lastBlockThread { nullptr };
+    std::uint32_t gateSeen = 0;
+    Gate gate = Gate::open;
+    float gateGain = 1.0f, gateStep = 1.0f;
+    int gateShutSamples = 0, gateLetGoBlocks = 0, gateCleanSamples = 0;
+    double sampleRate = 48000.0;
+
+    /** At the start of a block: what the gate does now. */
+    void updateGate (int numSamples) noexcept;
+    void openGateNow() noexcept;
+    void rampGate (float* left, float* right, int numSamples) noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MasterLimiter)
 };

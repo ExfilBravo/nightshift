@@ -370,12 +370,24 @@ AudioEngine::AudioEngine (Song& s, bool openAudioDevice)
     getKnownPlugins().addChangeListener (this);
     song.addListener (this);
     automationRecorder = std::make_unique<AutomationRecorder> (song, *this);
+
+    // Stop's silence: everything's cut off once the master's faded out (a quarter of a second at most,
+    // should no audio be running to fade it)
+    silencer.onTick = [this]
+    {
+        auto limiter = dynamic_cast<MasterLimiter*> (masterLimiter.get());
+
+        if (limiter == nullptr || limiter->isGateShut() || juce::Time::getMillisecondCounter() - silenceStartedMs > 250)
+            silenceNow();
+    };
+
     syncNow();
 }
 
 AudioEngine::~AudioEngine()
 {
     *alive = false;
+    silencer.stopTimer();
     stopStretching = true;
     stretchPool.removeAllJobs (true, 10000);
     stopTimer();
@@ -3310,6 +3322,8 @@ juce::String AudioEngine::toggleRecord()
     if (! anyArmedInput())
         return "The armed track has no working input. Open Audio settings (F10) and check your interface's inputs.";
 
+    finishSilence();
+
     // Takes land in the playlist, so recording always runs the song
     if (song.mode != PlayMode::song)
     {
@@ -3466,6 +3480,7 @@ juce::String AudioEngine::setRecordArmed (bool armed)
 
 juce::String AudioEngine::startRecordingPass (bool punchIn)
 {
+    finishSilence();
     syncNow();
 
     const auto* selected = song.findChannel (song.selectedChannelId);
@@ -3601,6 +3616,8 @@ juce::String AudioEngine::startNoteTake (int channelId, bool running)
 
 void AudioEngine::playWithCountIn (double home, int bars)
 {
+    finishSilence();
+
     if (liveAudio)
         engine->getDeviceManager().dispatchPendingUpdates();
 
@@ -4021,6 +4038,7 @@ juce::String AudioEngine::togglePlay()
 
 void AudioEngine::startPlaying()
 {
+    finishSilence();
     syncNow();
 
     // The output device list is built asynchronously after the device opens, and its
@@ -4101,6 +4119,104 @@ void AudioEngine::stop()
 
     transport.setPosition (te::TimePosition::fromSeconds (ticksToSeconds (homeTicks())));
     syncMetronome();
+
+    // Stop stops everything: the metronome on its own too, and whatever's still sounding
+    if (auto* m = getMetronome())
+        m->setPractising (false);
+
+    silence();
+}
+
+void AudioEngine::silence()
+{
+    // The preview fades out by itself, after the master; the rest once the master has faded
+    stopPreview();
+    auto limiter = dynamic_cast<MasterLimiter*> (masterLimiter.get());
+
+    if (limiter == nullptr)
+        return silenceNow();
+
+    limiter->closeGate();
+    silenceStartedMs = juce::Time::getMillisecondCounter();
+    silencer.startTimer (2);
+}
+
+void AudioEngine::silenceNow()
+{
+    silencer.stopTimer();
+    const auto plugins = te::getAllPlugins (*edit, false);
+    auto limiter = dynamic_cast<MasterLimiter*> (masterLimiter.get());
+    double longest = 0.0;
+
+    // Stop's note-offs leave a lot sounding: a one-shot sample plays to its end whatever they say, a
+    // drum's ring, a synth's release, a reverb's tail. Each instrument and effect lets go of it all:
+    // Nova, the guitar and the stock effects on the audio thread at the start of the next block...
+    for (auto p : plugins)
+        if (auto effect = dynamic_cast<StockEffect*> (p))
+            effect->resetSoon();
+
+    // ...the rest here and now, each under its own lock
+    for (auto p : plugins)
+    {
+        if (p != masterLimiter.get())
+            longest = std::max (longest, p->getLatencySeconds());
+
+        if (auto sampler = dynamic_cast<te::SamplerPlugin*> (p))
+            sampler->allNotesOff();
+        else if (dynamic_cast<DrumKitPlugin*> (p) != nullptr || dynamic_cast<SfzPlugin*> (p) != nullptr
+                  || dynamic_cast<te::ExternalPlugin*> (p) != nullptr)
+            p->reset();
+    }
+
+    // A plugin instrument is told in MIDI's own words too (all sound off, all notes off, the pedal up):
+    // clearing itself is its own to do, and not every one lets go of its voices for that
+    for (auto& entry : slots)
+        if (auto& slot = entry.second; slot.track != nullptr && dynamic_cast<te::ExternalPlugin*> (slot.instrument.get()) != nullptr)
+            for (const auto& message : { juce::MidiMessage::allSoundOff (1), juce::MidiMessage::allNotesOff (1),
+                                         juce::MidiMessage::controllerEvent (1, 64, 0) })
+                slot.track->injectLiveMidiMessage (message, 0);
+
+    // Back in once whatever was on its way through has come out: the longest way through what's playing takes
+    // its latency (the master's own look-ahead is cleared as it opens). Anything new takes as long to arrive,
+    // so none of it is held back
+    if (limiter != nullptr)
+    {
+        double hold = longest;
+
+        if (auto context = edit->getCurrentPlaybackContext())
+            if (const double rate = context->getSampleRate(); rate > 0.0)
+                hold = std::max (hold, context->getLatencySamples() / rate - limiter->getLatencySeconds());
+
+        limiter->openGate (juce::jlimit (0.0, 0.5, hold), ! limiter->isRunningElsewhere());
+    }
+}
+
+void AudioEngine::finishSilence()
+{
+    // Something new to hear (Play, a note, a recording) while Stop's silence is under way. With the audio
+    // running, a moment's wait (a few blocks) for the master to fade out, everything to be cut off behind it
+    // and the master to come back: nothing still sounding is cut off with a click, nothing new cut off at all
+    auto limiter = dynamic_cast<MasterLimiter*> (masterLimiter.get());
+    const bool stillToDo = silencer.isTimerRunning();
+
+    if (! stillToDo && (limiter == nullptr || limiter->isGateClear()))
+        return;
+
+    // (only while the audio runs through the master on its own thread, and a fifth of a second at most)
+    auto waitFor = [limiter] (auto done)
+    {
+        for (const auto start = juce::Time::getMillisecondCounter();
+             limiter != nullptr && limiter->isRunningElsewhere() && ! done() && juce::Time::getMillisecondCounter() - start < 200;)
+            juce::Thread::sleep (1);
+    };
+
+    if (stillToDo)
+    {
+        waitFor ([limiter] { return limiter->isGateShut(); });
+        silenceNow();
+    }
+
+    waitFor ([limiter] { return limiter->isGateClear(); });
 }
 
 bool AudioEngine::isPlaying() const
@@ -4121,6 +4237,7 @@ void AudioEngine::setPlayheadTicks (double ticks)
 
 void AudioEngine::previewNote (int channelId, int key, int velocity, int lengthMs)
 {
+    finishSilence();
     syncNow();
     auto it = slots.find (channelId);
 
@@ -4141,6 +4258,7 @@ void AudioEngine::previewNote (int channelId, int key, int velocity, int lengthM
 //==============================================================================
 void AudioEngine::liveNoteOn (int channelId, int key, int velocity)
 {
+    finishSilence();
     syncNow();
     auto it = slots.find (channelId);
 
@@ -4588,6 +4706,8 @@ bool AudioEngine::renderToFile (const juce::File& file, double tailSeconds, int 
 
 bool AudioEngine::renderSpan (te::Renderer::Parameters params, const juce::File& file, double seconds, double tail, bool loop, int bitDepth)
 {
+    finishSilence();    // (never cutting anything off partway through a render)
+
     // How far before the song it starts: past the latency of everything it could go through, and a quarter of a second
     double latency = 0.0;
 
@@ -4721,6 +4841,8 @@ bool AudioEngine::renderSpan (te::Renderer::Parameters params, const juce::File&
 bool AudioEngine::renderTracks (const juce::Array<te::Track*>& tracks, const juce::Array<te::EditItemID>& sources, const juce::File& file,
                                 double seconds, double tail, bool loop, bool throughMaster, int bitDepth, double sampleRate)
 {
+    finishSilence();    // (never cutting anything off partway through a render)
+
     // Every track the render plays, and those of them routed into a track it doesn't play (a channel into a
     // bus): those play straight out for it, else the render would leave them out (it starts from tracks that
     // play out, and a bus brings in the channels routed into it)

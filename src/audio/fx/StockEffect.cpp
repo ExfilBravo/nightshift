@@ -24,6 +24,13 @@ void StockEffect::initialise (const tracktion::PluginInitialisationInfo& info)
     prepare();
 }
 
+void StockEffect::prepareForNextBlock (tracktion::TimePosition)
+{
+    // (Tracktion asks each plugin here, on the audio thread, before any of the block is played)
+    if (resetPending.exchange (false))
+        reset();
+}
+
 void StockEffect::restorePluginStateFromValueTree (const juce::ValueTree& v)
 {
     for (auto& p : params)

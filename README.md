@@ -85,7 +85,7 @@ FOR A PARTICULAR PURPOSE. See the GNU General Public License ([LICENSE](LICENSE)
   the **rhythm** (beats, 2 a beat, triplets, 4, 5 or 6 a beat, swing, dotted, gallop, reverse gallop), the
   **sound** (Classic, Woodblock, Sticks, Clave, Cowbell, Hi-hat, Beep: synthesised, the downbeat its own
   sound, not just louder), **volume** and **pan** knobs, the count-in, only while recording, and **Practise**:
-  the metronome on its own with the song stopped (Play takes over from it). The tempo and time signature are
+  the metronome on its own with the song stopped (Play takes over from it; Stop stops it). The tempo and time signature are
   the song's; the rest is remembered with the app, the accents per time signature. It plays after the master:
   the master's effects, limiter and meter never hear it, and exports never contain it.
 - **Takes and comping** (like Logic's take folders) – drag along the top strip of the playlist ruler to set
@@ -124,6 +124,11 @@ FOR A PARTICULAR PURPOSE. See the GNU General Public License ([LICENSE](LICENSE)
   Mixer, AI Drummer and Synth as tabs. Drag the gap between them to resize; F5 gives Arrange the whole height,
   F6/F7/F8/F9/F11 open each tab. The design is in `design/` (mockup.html, its
   renders, and a snapshot of each round as built).
+- **Stop stops everything, at once** – not only the song: a sample still playing to its end, a drum's ring, a
+  synth's release, a plugin instrument's notes, reverb and delay tails, the sample being heard from the
+  sidebar and the metronome practising on its own. The output fades out over 3 ms (no click), everything
+  behind it is cut off, and it's back within a few hundredths of a second for whatever you play next; Play
+  straight after starts whole. Exports keep their tails.
 - **Computer keyboard as a music keyboard** (on from the start; Shift+M or the keyboard button in the top bar
   switches it, and the choice is remembered) – the top two letter rows are laid out like a piano's keys:
   A S D F G H J K L ; ' are the white keys from middle C (C5), and above them W E, T Y U, O P and ] the
@@ -1042,6 +1047,7 @@ Nightshift.exe --snapshot ui.png --sampledemo [--opensounds "Samples;Downloads;D
 Nightshift.exe --fxtest
 Nightshift.exe --savetest
 Nightshift.exe --fxstoptest
+Nightshift.exe --stoptest
 Nightshift.exe --looptest
 Nightshift.exe --mutetest
 Nightshift.exe --inspectortest
@@ -1450,7 +1456,13 @@ off replacing the channel's notes; start on the first note; song mode making a n
 playback started; punching in and out while playing. `--metronometest` listens to the output: a click a
 beat from the song's tempo, the one strong, the master's meter hearing none of it, 2 a beat and triplets,
 a beat switched off, 7/8 grouped 2+2+3 (and 3+2+2), another sound, pan, volume, only while recording,
-practising with the song stopped, an export without it, and a bar's count-in with it off. `--instrumenttest <folder>`
+practising with the song stopped, an export without it, and a bar's count-in with it off. `--stoptest`
+listens to Stop: a one-shot sample with seconds left to play, a synth's release, a reverb's tail, a note
+tried out with the song stopped and the Samples preview are all gone within 5 ms of it, faded rather than
+cut dead; Play straight after starts whole, with nothing of the note before under it; an export keeps
+its tails; the metronome practising on its own stops too. Then the same with the audio played on a thread
+of its own, as an interface plays it: the sample and a reverb's tail gone and staying gone, a note or Play
+straight after starting whole (its first 20 ms the same as with nothing before it). `--instrumenttest <folder>`
 loads every sampled instrument fetched there and plays the piano (in tune, louder when harder);
 `--instrumentfetch <folder>` fetches the piano and orchestra there for real; `--findplugins` finds and
 scans plugins installed since the list was made (asking twice at once, as Find new instruments can

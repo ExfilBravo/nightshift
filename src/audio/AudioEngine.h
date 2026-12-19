@@ -754,6 +754,23 @@ private:
     void syncMetronome();
     void endCountIn();
 
+    /** Stop's silence: the sample preview stopped, the master faded out (3 ms), then every instrument and
+        effect made to let go of whatever it still sounds (one-shot samples, drums' rings, releases, tails)
+        and the master let back in. finishSilence, before anything new is heard (Play, a note, a recording,
+        a render), has it happen now. The message thread. */
+    void silence();
+    void silenceNow();
+    void finishSilence();
+
+    struct Ticker : public juce::Timer
+    {
+        std::function<void()> onTick;
+        void timerCallback() override               { if (onTick != nullptr) onTick(); }
+    };
+
+    Ticker silencer;                    // waiting for the master to fade out
+    juce::uint32 silenceStartedMs = 0;
+
     // Song mode's clips and the playlist row each came from, so mute and solo can switch
     // them in place
     std::vector<std::pair<te::Clip::Ptr, int>> rowClips;

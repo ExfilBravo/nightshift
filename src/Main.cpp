@@ -5804,6 +5804,532 @@ namespace
             return failures == 0 ? 0 : 1;
         }
 
+        if (args.has ("--stoptest"))
+        {
+            // Stop stops everything, at once. Its note-offs alone leave a lot sounding: a sample played
+            // "one-shot" (it plays to its end whatever they say), a synth's release, a reverb's tail, a note
+            // tried out with the song stopped, the Samples browser's preview, the metronome practising. Here all
+            // of it is gone a few milliseconds after Stop, faded out so nothing clicks, and nothing's held back
+            // afterwards: a note, or Play, straight after sounds as it should. Measured from the output, a block
+            // at a time.
+            const double sr = 48000.0;
+            const int block = 512;
+            int failures = 0;
+            auto check = [&failures] (bool ok, const juce::String& what)
+            {
+                std::cout << (ok ? "PASS  " : "FAIL  ") << what << std::endl;
+                failures += ok ? 0 : 1;
+            };
+
+            auto db = [] (float gain) { return juce::String (juce::Decibels::gainToDecibels (gain, -160.0f), 1) + " dB"; };
+            auto ms = [sr] (int samples) { return juce::String (samples * 1000.0 / sr, 1) + " ms"; };
+
+            // The sounds: a tone six seconds long (240 Hz: 200 samples a cycle, so 25 blocks are a whole
+            // number of cycles), and a short knock for a reverb to ring on after
+            auto writeTone = [sr] (const juce::File& f, double seconds, float level, bool decay)
+            {
+                juce::AudioBuffer<float> b (1, (int) (seconds * sr));
+
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    b.setSample (0, i, level * (float) std::sin (juce::MathConstants<double>::twoPi * 240.0 * i / sr)
+                                         * (decay ? (float) std::exp (-8.0 * i / b.getNumSamples()) : 1.0f));
+
+                std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (f);
+
+                if (auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions{}
+                                                                                      .withSampleRate (sr).withNumChannels (1).withBitsPerSample (24)))
+                    writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            };
+
+            const auto longTone = juce::File::createTempFile (".wav"), knock = juce::File::createTempFile (".wav");
+            const auto exported = juce::File::createTempFile (".wav");
+            struct Gone { juce::File a, b, c; ~Gone() { a.deleteFile(); b.deleteFile(); c.deleteFile(); } } gone { longTone, knock, exported };
+            writeTone (longTone, 6.0, 0.2f, false);
+            writeTone (knock, 0.12, 0.5f, true);
+
+            Song song;
+            song.loadBlank();
+            song.mode = PlayMode::pattern;
+            song.loopOn = false;
+            const int toneId = song.addChannel ("Tone", InstrumentType::sampler).id;
+            const int padId = song.addChannel ("Pad", InstrumentType::synth).id;
+            const int knockId = song.addChannel ("Knock", InstrumentType::sampler).id;
+            song.findChannel (toneId)->sample = longTone.getFullPathName();
+            song.findChannel (knockId)->sample = knock.getFullPathName();
+
+            Effect reverb;
+            reverb.id = song.createId();
+            reverb.pluginId = stockfx::descriptions()[2].createIdentifierString();
+            reverb.name = "Nightshift Reverb";
+            song.findChannel (knockId)->effects.push_back (reverb);
+            song.notify (Song::Change::everything);
+
+            AudioEngine audio (song, false);
+            audio.syncNow();
+
+            auto* nova = audio.getNova (padId);
+            auto* verb = dynamic_cast<NightReverb*> (audio.getEffect (reverb.id));
+
+            if (nova == nullptr || verb == nullptr)
+            {
+                std::cout << "FAIL  the synth and the reverb the test plays weren't made" << std::endl;
+                return 1;
+            }
+
+            // A pad that rings for seconds once let go; a reverb with nothing but its tail
+            nova->findParam ("amp_attack")->set (0.005f);
+            nova->findParam ("amp_sustain")->set (1.0f);
+            nova->findParam ("amp_release")->set (4.0f);
+            verb->findParam ("mix")->set (1.0f);
+            verb->findParam ("decay")->set (8.0f);
+            verb->findParam ("preDelay")->set (0.0f);
+
+            // One note at the pattern's start, on one channel
+            auto only = [&] (int channelId, int lengthTicks)
+            {
+                auto& pattern = song.currentPattern();
+
+                for (int id : { toneId, padId, knockId })
+                    pattern.notesFor (id).clear();
+
+                Note n;
+                n.start = 0;
+                n.length = lengthTicks;
+                n.key = defaultRootKey;
+                n.velocity = 120;
+                pattern.notesFor (channelId).push_back (n);
+                song.notify (Song::Change::notes);
+                audio.syncNow();
+
+                // (what plays takes the new notes in a moment later, from Tracktion's timer: before Play, as in the studio)
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (80);
+            };
+
+            // What comes out (the left), the message loop run between blocks as the studio's runs
+            auto listen = [&] (int blocks)
+            {
+                juce::AudioBuffer<float> out (1, blocks * block), buffer (2, block);
+
+                for (int b = 0; b < blocks; ++b)
+                {
+                    buffer.clear();
+                    audio.processHostedBlock (buffer);
+                    out.copyFrom (0, b * block, buffer, 0, 0, block);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+                }
+
+                return out;
+            };
+
+            auto peakOf = [] (const juce::AudioBuffer<float>& b, int from, int to)
+            {
+                from = juce::jlimit (0, b.getNumSamples(), from);
+                to = juce::jlimit (from, b.getNumSamples(), to);
+                return to > from ? b.getMagnitude (0, from, to - from) : 0.0f;
+            };
+
+            // The last sample anything's heard in (-80 dB), or -1 for silence throughout
+            auto lastSound = [] (const juce::AudioBuffer<float>& b)
+            {
+                int last = -1;
+
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    if (std::abs (b.getSample (0, i)) > 1.0e-4f)
+                        last = i;
+
+                return last;
+            };
+
+            // The biggest step from one sample to the next (a sound cut off dead steps from its level to nothing)
+            auto steepest = [] (const juce::AudioBuffer<float>& b, int from, int to, float before)
+            {
+                float most = 0.0f, last = before;
+
+                for (int i = from; i < to; ++i)
+                {
+                    most = std::max (most, std::abs (b.getSample (0, i) - last));
+                    last = b.getSample (0, i);
+                }
+
+                return most;
+            };
+
+            // The pitch of a steady tone, from how often it crosses zero
+            auto pitchOf = [sr] (const juce::AudioBuffer<float>& b, int from, int to)
+            {
+                int crossings = 0;
+
+                for (int i = from + 1; i < to; ++i)
+                    crossings += (b.getSample (0, i - 1) < 0.0f) != (b.getSample (0, i) < 0.0f) ? 1 : 0;
+
+                return (float) (crossings * 0.5 * sr / std::max (1, to - from));
+            };
+
+            // Plays a channel's note for `blocks`, stops and listens on for a second: how loud it was just before
+            // Stop (and its pitch), the last sound after it, and the steepest step across Stop against the sound's own
+            struct Stopped { float before = 0.0f, hz = 0.0f, stepBefore = 0.0f, stepAcross = 0.0f; int lastSound = -1; };
+
+            auto playAndStop = [&] (int channelId, int lengthTicks, int blocks)
+            {
+                only (channelId, lengthTicks);
+                audio.togglePlay();
+                const auto playing = listen (blocks);
+                audio.stop();
+                const auto after = listen (100);
+                const int n = playing.getNumSamples();
+                Stopped s;
+                s.before = peakOf (playing, n - 4800, n);
+                s.hz = pitchOf (playing, n - 4800, n);
+                s.stepBefore = steepest (playing, n - 4800, n, playing.getSample (0, n - 4801));
+                s.stepAcross = steepest (after, 0, 480, playing.getSample (0, n - 1));
+                s.lastSound = lastSound (after);
+                return s;
+            };
+
+            const int soon = (int) (0.005 * sr);    // 5 ms: the fade is 3
+
+            // For a check that fails: how loud each tenth of what was heard is, and its pitch
+            auto describe = [&] (const juce::AudioBuffer<float>& b)
+            {
+                juce::String s;
+                const int n = b.getNumSamples(), part = std::max (1, n / 10);
+
+                for (int i = 0; i + part <= n; i += part)
+                    s << juce::String (juce::Decibels::gainToDecibels (peakOf (b, i, i + part), -160.0f), 1) << " ";
+
+                return s + "dB, " + juce::String (pitchOf (b, 0, n), 1) + " Hz";
+            };
+
+            // A one-shot sample: six seconds of it left when Stop comes
+            const auto tone = playAndStop (toneId, ticksPerStep, 50);
+            check (tone.before > 0.05f && std::abs (tone.hz - 240.0f) < 3.0f && tone.lastSound < soon && tone.stepAcross < tone.stepBefore * 2.0f,
+                   "a sample played one-shot (it plays to its end whatever Stop's note-offs say; " + juce::String (tone.hz, 0) + " Hz at "
+                       + db (tone.before) + ") is gone " + ms (tone.lastSound + 1) + " after Stop, faded out: the steepest step across it is "
+                       + juce::String (tone.stepAcross / std::max (1.0e-9f, tone.stepBefore), 2) + " of the tone's own");
+
+            // A synth's release: let go a quarter of a second in, four seconds to die away
+            const auto pad = playAndStop (padId, ticksPerStep * 2, 50);
+            check (pad.before > 0.01f && std::abs (pad.hz - 240.0f) > 10.0f && pad.lastSound < soon,
+                   "a synth's release (4 s of it; " + juce::String (pad.hz, 0) + " Hz at " + db (pad.before) + ") is gone "
+                       + ms (pad.lastSound + 1) + " after Stop");
+
+            // A reverb's tail: the knock itself long over, and nothing of the tail back once the master's let out again
+            const auto tail = playAndStop (knockId, ticksPerStep, 50);
+            check (tail.before > 0.002f && tail.lastSound < soon,
+                   "a reverb's tail (8 s of decay, at " + db (tail.before) + " with its knock long over) is gone "
+                       + ms (tail.lastSound + 1) + " after Stop, and none of it comes back");
+
+            // A note tried out with the song stopped: the sample plays on, and Stop stops that too. (And the
+            // master's let sound out again since the last Stop)
+            {
+                audio.previewNote (toneId, defaultRootKey, 100, 200);
+                const auto tried = listen (50);
+                audio.stop();
+                const auto after = listen (100);
+                const float level = peakOf (tried, tried.getNumSamples() - 4800, tried.getNumSamples());
+                check (level > 0.05f && lastSound (after) < soon,
+                       "a note tried out with the song stopped sounds (" + db (level) + ": nothing's held back after a Stop) and Stop stops it, "
+                           + ms (lastSound (after) + 1) + " on");
+            }
+
+            // The Samples browser's preview (which plays after the master)
+            {
+                const bool previewing = audio.previewSample (longTone);
+                const auto previewed = listen (30);
+                audio.stop();
+                const auto after = listen (60);
+                const float level = peakOf (previewed, previewed.getNumSamples() - 4800, previewed.getNumSamples());
+                check (previewing && level > 0.05f && lastSound (after) < 2048 && audio.getPreviewing() == juce::File(),
+                       "the Samples browser's preview (" + db (level) + ") stops with Stop too: nothing after the output's next block or so ("
+                           + ms (lastSound (after) + 1) + ")");
+            }
+
+            // Stop and Play at once: the song from its top, its first note whole, and the one before not still
+            // ringing under it (50 blocks on it would be exactly in step, and twice as loud)
+            float was = 0.0f;
+
+            {
+                only (toneId, ticksPerStep);
+                audio.togglePlay();
+                const auto first = listen (50);
+                audio.stop();
+                audio.togglePlay();
+                const auto second = listen (50);
+                audio.stop();
+                const auto after = listen (100);
+                was = peakOf (first, 12800, 25600);
+                const float now = peakOf (second, 12800, 25600), start = peakOf (second, 0, 480);
+                const bool ok = was > 0.05f && std::abs (now - was) < was * 0.1f && start > was * 0.8f && lastSound (after) < soon;
+                check (ok, "Play straight after Stop plays from the top at once: " + db (now) + " for " + db (was) + " the first time (the note before isn't ringing under it), "
+                               + db (start) + " in its first 10 ms");
+
+                if (! ok)
+                    std::cout << "      the first time: " << describe (first) << std::endl << "      straight after: " << describe (second) << std::endl;
+            }
+
+            // An export keeps its tails (Stop's silence is the studio's output's alone), even one started with a
+            // silence still under way; and the studio plays on after it
+            {
+                only (knockId, ticksPerStep);
+                audio.togglePlay();
+                listen (10);
+                audio.stop();
+                const bool rendered = audio.renderToFile (exported, 2.0, 32);
+                float ringing = 0.0f;
+
+                {
+                    juce::AudioFormatManager formats;
+                    formats.registerBasicFormats();
+
+                    if (std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (exported)); reader != nullptr)
+                    {
+                        juce::AudioBuffer<float> b ((int) reader->numChannels, (int) reader->lengthInSamples);
+                        reader->read (&b, 0, b.getNumSamples(), 0, true, true);
+                        ringing = peakOf (b, (int) (1.0 * reader->sampleRate), (int) (1.5 * reader->sampleRate));
+                    }
+                }
+
+                only (toneId, ticksPerStep);
+                audio.togglePlay();
+                const auto again = listen (50);
+                audio.stop();
+                listen (100);
+                const float now = peakOf (again, 12800, 25600);
+                const bool ok = rendered && ringing > 0.002f && std::abs (now - was) < was * 0.1f;
+                check (ok, "an export started as Stop's silence is under way keeps its reverb's tail (" + db (ringing)
+                               + " a second in), and the studio plays as before after it (" + db (now) + ")");
+
+                if (! ok)
+                    std::cout << "      after the export: " << describe (again) << std::endl;
+            }
+
+            // As the studio runs it: the audio on a thread of its own, as an interface's is. (Above, each block is
+            // played from this thread, between two turns of the message loop.) Blocks carry on while Stop is at
+            // work: the effects clear themselves as a block starts, the master opens again two blocks on, and a
+            // note or Play straight after waits for that - so it starts whole
+            {
+                struct Pump : public juce::Thread
+                {
+                    Pump (AudioEngine& a, int blockSize, double rate) : juce::Thread ("stoptest audio"), audio (a), block (blockSize), sr (rate) {}
+                    ~Pump() override                                { stopThread (4000); }
+
+                    void run() override
+                    {
+                        juce::AudioBuffer<float> buffer (2, block);
+                        double due = juce::Time::getMillisecondCounterHiRes();
+
+                        while (! threadShouldExit())
+                        {
+                            buffer.clear();
+                            audio.processHostedBlock (buffer);
+
+                            {
+                                const juce::ScopedLock sl (lock);
+                                heard.insert (heard.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + block);
+                            }
+
+                            // In real time, as near as sleeping gets (and never racing to catch up)
+                            due = std::max (due + 1000.0 * block / sr, juce::Time::getMillisecondCounterHiRes() - 50.0);
+
+                            if (const double early = due - juce::Time::getMillisecondCounterHiRes(); early >= 1.0)
+                                wait ((int) early);
+                        }
+                    }
+
+                    int position()                                  { const juce::ScopedLock sl (lock); return (int) heard.size(); }
+
+                    juce::AudioBuffer<float> all()
+                    {
+                        const juce::ScopedLock sl (lock);
+                        juce::AudioBuffer<float> b (1, std::max (1, (int) heard.size()));
+                        b.clear();
+
+                        if (! heard.empty())
+                            b.copyFrom (0, 0, heard.data(), (int) heard.size());
+
+                        return b;
+                    }
+
+                    AudioEngine& audio;
+                    const int block;
+                    const double sr;
+                    juce::CriticalSection lock;
+                    std::vector<float> heard;
+                };
+
+                auto turn = [] (int milliseconds) { juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds); };
+
+                // The last sample anything's heard in from `from` up to `to`, counted from `from` (-1: silent)
+                auto lastSoundIn = [] (const juce::AudioBuffer<float>& b, int from, int to)
+                {
+                    int last = -1;
+
+                    for (int i = std::max (0, from); i < std::min (to, b.getNumSamples()); ++i)
+                        if (std::abs (b.getSample (0, i)) > 1.0e-4f)
+                            last = i - from;
+
+                    return last;
+                };
+
+                // Where a sound starts after a silence (5 ms of it or more) at or after `from`, and how long the
+                // silence was: -1 if none does
+                auto onsetAfterSilence = [] (const juce::AudioBuffer<float>& b, int from, int& silence)
+                {
+                    int quiet = 0, silentFrom = -1;
+
+                    for (int i = std::max (0, from); i < b.getNumSamples(); ++i)
+                    {
+                        const bool sounding = std::abs (b.getSample (0, i)) > 1.0e-4f;
+
+                        if (silentFrom < 0)
+                        {
+                            quiet = sounding ? 0 : quiet + 1;
+
+                            if (quiet >= 240)
+                                silentFrom = i + 1 - quiet;
+                        }
+                        else if (sounding)
+                        {
+                            silence = i - silentFrom;
+                            return i;
+                        }
+                    }
+
+                    return -1;
+                };
+
+                // How far apart two sounds are over their first 20 ms, as a share of the first's level
+                auto apart = [sr] (const juce::AudioBuffer<float>& b, int one, int other)
+                {
+                    const int n = (int) (0.02 * sr);
+
+                    if (one < 0 || other < 0 || one + n > b.getNumSamples() || other + n > b.getNumSamples())
+                        return 99.0f;
+
+                    float most = 0.0f;
+
+                    for (int i = 0; i < n; ++i)
+                        most = std::max (most, std::abs (b.getSample (0, one + i) - b.getSample (0, other + i)));
+
+                    return most / std::max (1.0e-9f, b.getMagnitude (0, one, n));
+                };
+
+                only (toneId, ticksPerStep);
+                Pump pump (audio, block, sr);
+                pump.startThread();
+                turn (300);
+
+                // A note tried out with nothing before it, for what one sounds like from its start
+                const int triedFrom = pump.position();
+                audio.previewNote (toneId, defaultRootKey, 100, 200);
+                turn (400);
+                audio.stop();
+                turn (400);
+
+                // The song played and stopped: a one-shot sample with seconds left
+                const int playedFrom = pump.position();
+                audio.togglePlay();
+                turn (600);
+                const int stopAt = pump.position();
+                const double stopStarted = juce::Time::getMillisecondCounterHiRes();
+                audio.stop();
+                const double stopTook = juce::Time::getMillisecondCounterHiRes() - stopStarted;
+                const int stoppedAt = pump.position();
+                turn (800);
+                const int quietTo = pump.position();
+
+                // A note tried out straight after Stop (it waits for the master to come back)
+                audio.togglePlay();
+                turn (500);
+                audio.stop();
+                const int retriedFrom = pump.position();
+                audio.previewNote (toneId, defaultRootKey, 100, 200);
+                turn (500);
+                audio.stop();
+                turn (400);
+
+                // Play straight after Stop
+                audio.togglePlay();
+                turn (500);
+                audio.stop();
+                const int replayedFrom = pump.position();
+                const double playStarted = juce::Time::getMillisecondCounterHiRes();
+                audio.togglePlay();
+                const double playWaited = juce::Time::getMillisecondCounterHiRes() - playStarted;
+                turn (600);
+                const int replayedTo = pump.position();
+                audio.stop();
+                turn (400);
+
+                // A reverb's tail, cleared on the audio thread as a block starts: none of it back once the master is
+                only (knockId, ticksPerStep);
+                audio.togglePlay();
+                turn (600);
+                const int tailStopAt = pump.position();
+                audio.stop();
+                const int tailStoppedAt = pump.position();
+                turn (1500);
+                const int tailTo = pump.position();
+                pump.stopThread (4000);
+
+                const auto heard = pump.all();
+                int silence = 0;
+                const int tried = onsetAfterSilence (heard, triedFrom - 2 * block, silence);
+                const int played = onsetAfterSilence (heard, playedFrom - 2 * block, silence);
+
+                // (Stop itself returns in a moment; the block it landed in plays out, the next fades)
+                const float level = peakOf (heard, stopAt - 4800, stopAt);
+                const int last = lastSoundIn (heard, stopAt, quietTo);
+                const float own = steepest (heard, stopAt - 4800, stopAt, heard.getSample (0, std::max (0, stopAt - 4801)));
+                const float across = steepest (heard, stopAt, stopAt + std::max (0, last) + 2, heard.getSample (0, std::max (0, stopAt - 1)));
+                check (tried >= 0 && played >= 0 && level > 0.05f && last < stoppedAt - stopAt + block + soon && last < 8 * block && across < own * 2.0f,
+                       "with the audio on a thread of its own (as an interface's is), a one-shot sample at " + db (level) + " is gone "
+                           + ms (last + 1) + " after Stop was pressed (Stop took " + juce::String (stopTook, 1) + " ms; the block it landed in plays out, the next fades), the steepest step across it "
+                           + juce::String (across / std::max (1.0e-9f, own), 2) + " of the tone's own, and nothing more for " + ms (quietTo - stopAt - last));
+
+                int retriedAfter = 0;
+                const int retried = onsetAfterSilence (heard, retriedFrom, retriedAfter);
+                const float retriedApart = apart (heard, tried, retried);
+                check (retried >= 0 && retriedApart < 0.1f && retriedAfter < (int) (0.3 * sr),
+                       "a note tried out straight after Stop starts whole: its first 20 ms within " + juce::String (retriedApart * 100.0f, 1)
+                           + "% of a note's with nothing before it, after " + ms (retriedAfter) + " of silence");
+
+                int replayedAfter = 0;
+                const int replayed = onsetAfterSilence (heard, replayedFrom, replayedAfter);
+                const float replayedApart = apart (heard, played, replayed);
+                const float again = peakOf (heard, replayedTo - 4800, replayedTo);
+                check (replayed >= 0 && replayedApart < 0.1f && replayedAfter < (int) (0.3 * sr) && playWaited < 300.0 && std::abs (again - level) < level * 0.1f,
+                       "Play straight after Stop starts whole: its first 20 ms within " + juce::String (replayedApart * 100.0f, 1)
+                           + "% of the first time's, after " + ms (replayedAfter) + " of silence (Play waited " + juce::String (playWaited, 1)
+                           + " ms for the master), at " + db (again) + " as before");
+
+                const float ringing = peakOf (heard, tailStopAt - 4800, tailStopAt);
+                const int tailLast = lastSoundIn (heard, tailStopAt, tailTo);
+                check (ringing > 0.002f && tailLast < tailStoppedAt - tailStopAt + block + soon && tailTo - tailStopAt > (int) (0.25 * sr),
+                       "a reverb's tail (at " + db (ringing) + ") is gone " + ms (tailLast + 1) + " after Stop was pressed, and none of it comes back in "
+                           + ms (tailTo - tailStopAt - tailLast) + " (the reverb clears itself on the audio thread, before the master opens)");
+
+                // (blocks are played from this thread again below)
+                turn (150);
+            }
+
+            // The metronome on its own (practising, the song stopped) is something sounding too
+            {
+                audio.setPractising (true);
+                const auto clicking = listen (100);
+                const bool practising = audio.isPractising();
+                audio.stop();
+                listen (10);
+                const auto after = listen (150);
+                check (practising && peakOf (clicking, 0, clicking.getNumSamples()) > 0.01f && ! audio.isPractising() && lastSound (after) < 0,
+                       "Stop stops the metronome practising on its own (it was clicking at " + db (peakOf (clicking, 0, clicking.getNumSamples()))
+                           + "): silent from a tenth of a second on");
+            }
+
+            std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILED") << std::endl;
+            return failures == 0 ? 0 : 1;
+        }
+
         if (args.has ("--metronometest"))
         {
             // The metronome, as Neural DSP's: clicks on the beat from the song's tempo and time
